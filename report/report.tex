@@ -1,0 +1,342 @@
+\documentclass{article}
+
+
+%=============== PACKAGES ===============
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{gensymb}
+\usepackage[margin=1in]{geometry}
+\usepackage{graphicx}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta, positioning}
+
+
+%=============== DOCUMENT CONFIGURATION ===============
+\setlength{\parindent}{0cm}
+\setlength{\parskip}{0.25cm}
+
+
+%=============== CUSTOM COMMANDS ===============
+\newcommand{\bbel}[1]{\overline{\mbox{bel}} (x_{#1})}
+\newcommand{\bel}[1]{\mbox{bel} (x_{#1})}
+\newcommand{\belex}[1]{p\left(x_{#1} \mid{} z_{1:#1}\right)}
+\newcommand{\norm}[1]{\left\lVert#1\right\rVert}
+\newcommand{\normal}[2]{\mathcal{N}\left(#1, #2\right)}
+\newcommand{\obsm}{p\left(z_t \mid{} x_t\right)}
+\newcommand{\transm}{p\left(x_t \mid{} x_{t-1}\right)}
+\newcommand{\xint}[1]{\int#1 \, d\,x_{t-1}}
+\newcommand{\zpos}[1]{z_{#1}^{\mbox{\scriptsize pos}}}
+\newcommand{\zran}[2]{z_{#1}^{(#2)}}
+
+
+%=============== PREAMBLE ===============
+\title{\textbf{Finding Bayemo}}
+\author{Luis Alejandro Morales Bacquerie\\
+lbacquerie3@gatech.edu}
+\date{\today}
+
+
+%=============== DOCUMENT ===============
+\begin{document}
+\maketitle
+
+
+\begin{centering}\emph{
+    It was a cold November night\\
+    when poor little Bayemo went out for a ride.\\
+    Little did he know that this time\\
+    the cold, foggy, weather would not let him back.\\
+    Then Bayemo remembered what mom always said\\
+    ``If you don't wanna get lost leave pieces of bread here and there''.\\
+    And so dear, sweet, Bayemo left pieces of bread,\\
+    expecting his brothers come bring him to bed.\\
+    Unlucky enough, a strong wind struck hard,\\
+    making small crumbs stray far, oh so far!\\
+    But no need to fear, as his brothers know well\\
+    how to apply Bayesian filters to track his soft trails.\\
+    Let's hope tiny Bayemo did not walk around\\
+    in random directions, or they'll have some hard times.\\
+}\end{centering}
+
+
+%=============== SECTION: INTRODUCTION ===============
+\newpage
+\section*{Introduction}
+
+This project examines probabilistic state estimation and prediction from a Bayesian standpoint. The problem at hand is that of \textbf{localization} from noisy observations, where a latent state $x_t$ must be inferred from two observation models:
+\begin{enumerate}
+    \item \textbf{Position breadcrumbs}, where we'll have access to global position observations at regular intervals, modeled as $\zpos{t} \sim \normal{x_t}{\Sigma}$
+    \item \textbf{Range measurements}, which are distance measurements to fixed landmarks, modeled as $\zran{t}{i} = \normal{\norm{x_t - \ell_i}}{\sigma^2}$
+\end{enumerate}
+
+In this analysis each observation model is studied independently, which will allow us to compare expectations and results. For this matter, we'll evaluate three different algorithms using the same dataset:
+\begin{enumerate}
+    \item \textbf{Extended Kalman Filter (EKF)}
+    \item \textbf{Random-Walk Particle Filter (RWPF)}
+    \item \textbf{Kinematics-Aware Particle Filter (KAPF)}
+\end{enumerate}
+
+Linear regression was initially considered in order to have a larger set of estimators, but the idea was discarded due to the nonlinearity of the latent system dynamics and sensor models, rendering this algorithm unsuitable for our inference tasks.
+
+
+%=============== SECTION: OBJECTIVES ===============
+\section*{Objectives}
+
+To perform Bayesian analysis on a synthetic dataset simulating the trajectory of a mobile entity (Bayemo). This analysis is split in two main experiments:
+
+\begin{enumerate}
+    \item \textbf{Estimation} to reconstruct Bayemo's latent trajectory $x_{1:t}$ over a one-hour time window
+    \item \textbf{Prediction} to extrapolate such trajectory over an additional time interval, $x_{t:t+300}$
+\end{enumerate}
+
+These tasks are motivated by a fictional narrative:
+\begin{quote}
+    Bayemo was a tiny cat going through writer's block. He slipped out of his house after everyone was asleep in order to clear his mind. Outside was foggy, so he shared his current location with the family chat for the next hour. Past this hour, his phone ran out of battery, and he was unable to keep sharing his location, but he didn't notice until after 5 minutes. Fortunately he found a small, warm place to wait for help.
+
+    A few moments later, one of his brothers woke up for a late-night glass of milk and read Bayemo's messages and locations for the past hour. He then woke up his older brother who had this idea of triangulating Bayemo's locations using a couple of communications antennae nearby.
+
+    They were no strangers to Bayesian inference, so they treated this problem as a probabilistic localization problem, and ran as many experiments as they found fit to reconstruct Bayemo's trajectory so they could estimate where to look for him.
+\end{quote}
+
+
+%=============== SECTION: DATA ===============
+\section*{Data}
+
+The dataset used was generated at the start of the project using the \texttt{data\_generator.py} script accompanying this report. It basically follows a \textit{uniform-motion} model described by:
+\[
+    v_t \sim \normal{5}{1.5^2}
+        \qquad \theta_t \sim \normal{0.025\degree}{0.01^2}
+\]
+
+This data was then extended with both observation models previously described, $\zpos{t}$ and $\zran{t}{i}$, along with the true positions, $p_t^x$ and $p_t^y$. It also contains missing data blocks in order to test the robustness of the state estimators. These observation gaps were selected by $i \sim \mathcal{U}(1, 3600)$ and block length $b \sim \mathcal{U}(0, 10)$. For each missing block all observations were removed, while the respective true positions remained intact.
+
+The dataset was stored as a \texttt{CSV} file with 6 fields per time step (row) $t$:
+\[
+    (z_t^x, z_t^y, \zran{t}{1}, \zran{t}{2}, p_t^x, p_t^y)
+\]
+
+Ground-truth values $p_t^x$ and $p_t^y$ were kept only for visualization and model evaluation, but they are treated as latent states during the inference experiments.
+
+\begin{figure}[h]
+    \begin{center}
+        \includegraphics[scale=0.6]{img/sample_rows}
+        \caption{Sample rows}
+    \end{center}
+\end{figure}
+
+\begin{figure}[h]
+    \begin{center}
+        \includegraphics[scale=0.3]{img/data}
+        \caption{Visual Dataset --- $x_{1:t}$ --- (zoom-in for a better view)}
+    \end{center}
+\end{figure}
+
+
+%=============== SECTION: JUSTIFICATION ===============
+\section*{Probabilistic State Estimation}
+
+\begin{figure}[h]
+    \begin{center}
+        \begin{tikzpicture}[
+            node distance=1cm,
+            every node/.style={draw, circle, minimum size=10mm},
+            >=stealth
+        ]
+            \node (x1) {$x_1$};
+            \node (x2) [right=of x1] {$x_2$};
+            \node (dots) [right=of x2, draw=none] {$\cdots$};
+            \node (xt1) [right=of dots] {$x_{t-1}$};
+            \node (xt) [right=of xt1] {$x_t$};
+            \node (z1) [below=of x1] {$z_1$};
+            \node (z2) [below=of x2] {$z_2$};
+            \node (zt1) [below=of xt1] {$z_{t-1}$};
+            \node (zt) [below=of xt] {$z_t$};
+
+            \draw[->] (x1) -- (x2);
+            \draw[->] (x2) -- (dots);
+            \draw[->] (dots) -- (xt1);
+            \draw[->] (xt1) -- (xt);
+            \draw[->] (x1) -- (z1);
+            \draw[->] (x2) -- (z2);
+            \draw[->] (xt1) -- (zt1);
+            \draw[->] (xt) -- (zt);
+        \end{tikzpicture}
+    \end{center}
+    \caption{Bayesian network for the localization problem}
+\end{figure}
+
+\textbf{Probabilistic state estimation} is a technique used to estimate the unknown state of a system from noisy observations collected over time.\ \textbf{Bayesian filtering} is the Bayesian approach to state estimation that represents the latent state $x_t$ as a posterior probability distribution, or \textbf{belief}, conditioned on the collected observations up to time $t$:
+\[
+    \bel{t} = \belex{t}
+\]
+
+This technique assumes two \textbf{known} probability distributions:
+\begin{itemize}
+    \item A \textbf{state transition model} $\transm$ that specifies how the system's states evolve over time
+    \item An \textbf{observation model }$\obsm$ that describes the likelihood of observing $z_t$ when the system is in state $x_t$
+\end{itemize}
+
+A Bayesian filter is a recursive algorithm divided in two steps at each time step $t$:
+\begin{itemize}
+    \item A \textbf{prediction} step $\bbel{t} = p(x_t \mid z_{1:t-1})$ that propagates the model dynamics to estimate $x_t$
+    \item An \textbf{update} step $\bel{t} = \belex{t}$ that updates $\bbel{t}$ by incorporating the new measurement $z_t$
+\end{itemize}
+
+Below, the full filtering step is derived from \textbf{The Bayes Rule}, \textbf{The Total Probability Theorem}, and the independence assumptions derived from the problem's Bayesian network.
+
+\textbf{Prediction}
+\begin{align*}
+    p(x_t \mid z_{1:t-1})
+        &= \xint{p(x_t \mid x_{t-1}, z_{1:t-1}) \, \belex{t-1}}
+            & (\mbox{Marginalization of } x_{t-1}) \\
+        &= \xint{\transm \belex{t-1}}
+            & (x_t \,\bot\, z_{1:t-1} \mid x_{t-1}) \\
+        &= \xint{\transm \bel{t-1}} \\
+        &= \bbel{t}
+\end{align*}
+\textbf{Update}
+\begin{align*}
+    p(x_t \mid z_{1:t-1}, z_t)
+        &\propto p(z_t \mid x_t, z_{1:t-1}) \, p(x_t \mid z_{1:t-1})
+            & (\mbox{Bayes rule}) \\
+        &\propto \obsm \, p(x_t \mid z_{1:t-1})
+            & (z_t \,\bot\, z_{1:t-1} \mid x_t) \\
+        &\propto \obsm \bbel{t} \\
+        &= \bel{t}
+\end{align*}
+
+Starting from an initial belief bel$(x_0) = \pi_0$ it is possible to recursively compute $\bel{t}$ for any $t > 0$. In this project $\pi_0(x_0) = 1/n, \forall x_0$.
+
+A few very well known implementations of the above algorithm are:
+\begin{itemize}
+    \item \textbf{Kalman Filters}, which assume linear dynamics and observation models, with Gaussian belief over states, leading to only unimodal posteriors.
+    \item \textbf{Extended Kalman Filters}, which allow nonlinear models through a first-order Taylor approximation around the current $x_t$.
+    \item \textbf{Particle Filters}, which represent the posterior through a finite set of weighted samples. They are able to approximate nonlinear multimodal distributions, but its accuracy depends on the quality of samples.
+\end{itemize}
+
+The mathematical derivations of these algorithms go beyond the scope of the project, and we'll only care about their empirical performances.
+
+
+%=============== SECTION: EXPERIMENTS ===============
+\section*{Experiments}
+
+
+%=============== SUBSECTION: POSITION ESTIMATES ===============
+\subsection*{Position Observations $\zpos{t}$}
+
+This section presents the results of the filtering algorithms when only noisy position observations are available. For each algorithm we assess the posterior distribution $\belex{t}$, as well as the predictions $p(x_{t:t+300} \mid z_{1:t})$.
+
+
+\subsubsection*{Kalman Filter}
+
+The EKF tracked the observed positions $\zpos{t}$ reasonably well in low-curvature segments but presented significant deviations in high-variance regions. This was expected because EKFs offer no guarantee of convergence nor optimality due to the approximate linearization of the dynamics and observation models.
+
+Although the reconstructed path seems close enough to the given observations and the ground-truth positions, this model returned an average Euclidean error of 20,280, which is one of the highest errors across all evaluated models.
+
+Additionally, the predicted trajectory for the last 300 seconds is noticeably poor. This behavior is mainly due to the constant-acceleration model inferred by the filter, which may be too rigid a constraint for the current scenario.
+
+\begin{figure}[h]
+    \begin{center}
+        \includegraphics[scale=0.15]{img/pos_kalman}
+        \caption{Position-Based EKF}
+    \end{center}
+\end{figure}
+
+
+\subsubsection*{Random-Walk Particle Filter}
+
+This filter proposes no underlying kinematic model but instead propagates states randomly, using the transition distribution $\transm = \normal{x_{t-1}}{\Sigma}$; a model appropriate when the latent dynamics is unknown, like in this case.
+
+The path reconstructed by this algorithm displayed high accuracy, returning a Euclidean error of 1,449, far better than the EKF. However, it showed no predictive power. Once observations stopped flowing, this filter produced a Gaussian cloud around the last estimated position, hence rendering it useless for the rescue task.
+
+\begin{figure}[h]
+    \begin{center}
+        \includegraphics[scale=0.15]{img/pos_rw_particle}
+        \caption{Position-Based RWPF}
+    \end{center}
+\end{figure}
+
+
+\subsubsection*{Kinematics-Aware Particle Filter}
+
+This model differs from the one before in that, like the Kalman filter, it tried to infer the dynamics of the model as a \textit{variable-acceleration} kinematic model, where acceleration random updates were also performed each time step. The full kinematic model for this filter was:
+\begin{align*}
+    x_t &= \normal{x_{t-1} + v_{t-1} t + 0.5\, a_{t-1} t^2}{10^2}\\
+    v_t &= \normal{v_{t-1} + a_{t-1} t}{0.5^2}\\
+    a_t &= \normal{a_{t-1}}{0.001^2}
+\end{align*}
+
+This model offered the best of both filters; the estimation accuracy of the RWPF, combined with the estimation power of the EKF. As such, it returned an average estimation error of 863, which was the lowest overall, and predicted a really plausible trajectory for the last 300 steps.
+
+\begin{figure}[h]
+    \begin{center}
+        \includegraphics[scale=0.15]{img/pos_ka_particle}
+        \caption{Position-Based KAPF}
+    \end{center}
+\end{figure}
+
+
+%=============== SUBSECTION: RANGE MEASUREMENTS ===============
+\subsection*{Range Measurements $\zran{t}{i}$}
+
+
+This section presents the results of the filtering algorithms when only noisy distance measurements are available. This is an interesting variant since it does not directly provide a state observation, but requires a more elaborate likelihood function for the \textbf{update} step:
+\[
+    f(z_{t} \mid x_t, \ell) = \prod_{i=1}^{n} \mbox{normalpdf}\left(\zran{t}{i}; \norm{x_t - \ell^{(i)}}, 5^2\right)
+\]
+
+\subsubsection*{Kalman Filter (EKF)}
+
+This filter behaved very much like the position-based EKF, offering an average estimation error of 19,181, which is virtually identical to the previous version. In general, we consider this result surprisingly good as we expected higher variances due to not receiving direct position observations but having to compute and linearize the previously-stated likelihood model.
+
+\begin{figure}[h]
+    \begin{center}
+        \includegraphics[scale=0.15]{img/range_kalman}
+        \caption{Range-Based EKF}
+    \end{center}
+\end{figure}
+
+
+\subsubsection*{Random-Walk Particle Filter (RWPF)}
+
+This model actually presented higher estimation variances, presented as oscillating lines along the actual trajectory. This was unexpected but reasonable given the random nature of particle motion, which is controlled by the \texttt{update} filter operation. The other unexpected result was that the particle filter strayed further than its position-based variant, and provided an honest prediction for the last 300 seconds. The average error of this model was 3854, which was still fairly good.
+
+\begin{figure}[h]
+    \begin{center}
+        \includegraphics[scale=0.15]{img/range_rw_particle}
+        \caption{Range-Based RWPF}
+    \end{center}
+\end{figure}
+
+
+\subsubsection*{Kinematics-Aware Particle Filter (KAPF)}
+
+This last model displayed lower variances than the RWPF but higher than it position-based counterpart. This can be explained by the likelihood model, even if this filter created its own kinematic model based on observations. The interesting part here was the prediction in red which looks almost linear, like the Kalman filter predictions. It was actually expected to display a curve like the position-based model, and offered an average error of 2481.
+
+\begin{figure}[h]
+    \begin{center}
+        \includegraphics[scale=0.15]{img/range_ka_particle}
+        \caption{Range-Based KAPF}
+    \end{center}
+\end{figure}
+
+
+%=============== SECTION: CONCLUSIONS ===============
+\section*{Conclusions}
+
+In general, position-based filters provided better estimates and predictions in all models. This was expected since range-based models relied on indirect noisy environmental measurements that had to be assimilated as position observations, subject to further noise and uncertainty.
+
+Then, the best model overall was the \textbf{Position-Based Kinematics-Aware Particle filter}, with an error of 863, and a plausible predicted path where to look for Bayemo.
+
+Having this in mind, Bayemo's brothers will go look for him at position $(-822, 15683)$ meters from Bayemo's house.
+
+
+%=============== SECTION: REFERENCES ===============
+\section*{References}
+
+[1] Sebastian Thrun, Wolfram Burgard, and Dieter Fox. 2005. Probabilistic Robotics (Intelligent Robotics and Autonomous Agents). The MIT Press
+
+[2] Siegwart, R., \& Nourbakhsh, I. R. (2004). Introduction to Autonomous Mobile Robots. The MIT Press
+
+
+\end{document}
